@@ -17,9 +17,29 @@ const BRAND_EXCLUDE_PATTERNS = {
   tiojoao: ['armazem'],
 };
 
-// action_types que contam como conversão/receita quando presentes (dependem do pixel/evento configurado na campanha)
-const CONVERSION_ACTION_TYPES = ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase', 'lead', 'onsite_conversion.lead_grouped', 'complete_registration'];
-const REVENUE_ACTION_TYPES = ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase'];
+// Armazém é o e-commerce da Josapar: além das campanhas com o nome dele, entram todas as campanhas
+// de objetivo Vendas das contas (mesmo as que anunciam produto de outra marca).
+const SALES_OBJECTIVES = ['OUTCOME_SALES', 'CONVERSIONS', 'PRODUCT_CATALOG_SALES'];
+function belongsToBrand(row, brand) {
+  if (brand === 'armazem' && SALES_OBJECTIVES.indexOf(row.objective) !== -1) return true;
+  return matchesBrand(row.campaign_name, brand);
+}
+
+// o Meta devolve a MESMA compra/lead em vários action_types (agregado + pixel + onsite) — somar todos
+// contaria em dobro/triplo. De cada grupo, vale só o primeiro action_type presente.
+const PURCHASE_TYPES = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'];
+const LEAD_TYPES = ['lead', 'onsite_conversion.lead_grouped'];
+const REGISTRATION_TYPES = ['complete_registration'];
+function firstAction(actions, types) {
+  for (const type of types) {
+    const found = (actions || []).find((a) => a.action_type === type);
+    if (found) return num(found.value);
+  }
+  return 0;
+}
+function countConversions(actions) {
+  return firstAction(actions, PURCHASE_TYPES) + firstAction(actions, LEAD_TYPES) + firstAction(actions, REGISTRATION_TYPES);
+}
 // engajamento (reações, comentários, compartilhamentos, cliques no post) — métrica padrão do Meta pra campanhas de Tráfego/Engajamento/Reconhecimento
 const ENGAGEMENT_ACTION_TYPES = ['post_engagement', 'page_engagement'];
 
@@ -57,6 +77,17 @@ async function fetchMeta(path, params) {
   return json;
 }
 
+// uma ou mais contas: META_AD_ACCOUNT_IDS="111,222" (META_AD_ACCOUNT_ID continua valendo se só houver uma)
+function adAccounts() {
+  return (process.env.META_AD_ACCOUNT_IDS || process.env.META_AD_ACCOUNT_ID || '')
+    .split(',').map((id) => id.trim()).filter(Boolean);
+}
+// mesma consulta em todas as contas; falha de uma derruba tudo, pra nunca mostrar total parcial
+async function fetchAccounts(accounts, params) {
+  const results = await Promise.all(accounts.map((id) => fetchMeta('act_' + id + '/insights', params)));
+  return { data: results.flatMap((r) => r.data || []) };
+}
+
 module.exports = async (req, res) => {
   const brand = req.query.brand;
   const days = parseInt(req.query.days || '30', 10);
@@ -70,8 +101,8 @@ module.exports = async (req, res) => {
     });
     return;
   }
-  const adAccount = process.env.META_AD_ACCOUNT_ID;
-  if (!adAccount) {
+  const accounts = adAccounts();
+  if (!accounts.length) {
     res.status(404).json({ error: 'Variável de ambiente META_AD_ACCOUNT_ID não configurada.' });
     return;
   }
@@ -84,27 +115,27 @@ module.exports = async (req, res) => {
 
   try {
     const tParam = timeParam(days, dateFrom, dateTo);
-    const campaignFields = 'campaign_id,campaign_name,spend,impressions,clicks,ctr,cpc,reach,actions,action_values';
+    const campaignFields = 'campaign_id,campaign_name,objective,spend,impressions,clicks,ctr,cpc,reach,actions,action_values';
     const [campaignData, adData, ageGenderData, deviceData, hourData] = await Promise.all([
-      fetchMeta('act_' + adAccount + '/insights', 'level=campaign&fields=' + campaignFields + '&' + tParam + '&limit=300'),
+      fetchAccounts(accounts, 'level=campaign&fields=' + campaignFields + '&' + tParam + '&limit=300'),
       wantCreatives
-        ? fetchMeta('act_' + adAccount + '/insights', 'level=ad&fields=ad_id,ad_name,campaign_name,ctr,clicks,impressions,reach,spend,actions&' + tParam + '&limit=300')
+        ? fetchAccounts(accounts, 'level=ad&fields=ad_id,ad_name,campaign_name,objective,ctr,clicks,impressions,reach,spend,actions&' + tParam + '&limit=300')
         : Promise.resolve({ data: [] }),
-      fetchMeta('act_' + adAccount + '/insights', 'level=campaign&fields=campaign_name,clicks,impressions,spend&breakdowns=age,gender&' + tParam + '&limit=300').catch(() => ({ data: [] })),
-      fetchMeta('act_' + adAccount + '/insights', 'level=campaign&fields=campaign_name,clicks,impressions&breakdowns=device_platform&' + tParam + '&limit=300').catch(() => ({ data: [] })),
-      fetchMeta('act_' + adAccount + '/insights', 'level=campaign&fields=campaign_name,clicks,impressions&breakdowns=hourly_stats_aggregated_by_advertiser_time_zone&' + tParam + '&limit=500').catch(() => ({ data: [] })),
+      fetchAccounts(accounts, 'level=campaign&fields=campaign_name,objective,clicks,impressions,spend&breakdowns=age,gender&' + tParam + '&limit=300').catch(() => ({ data: [] })),
+      fetchAccounts(accounts, 'level=campaign&fields=campaign_name,objective,clicks,impressions&breakdowns=device_platform&' + tParam + '&limit=300').catch(() => ({ data: [] })),
+      fetchAccounts(accounts, 'level=campaign&fields=campaign_name,objective,clicks,impressions&breakdowns=hourly_stats_aggregated_by_advertiser_time_zone&' + tParam + '&limit=500').catch(() => ({ data: [] })),
     ]);
-    const matched = (campaignData.data || []).filter((r) => matchesBrand(r.campaign_name, brand));
-    const matchedAds = wantCreatives ? (adData.data || []).filter((r) => matchesBrand(r.campaign_name, brand)) : [];
-    const matchedAgeGender = (ageGenderData.data || []).filter((r) => matchesBrand(r.campaign_name, brand));
-    const matchedDevice = (deviceData.data || []).filter((r) => matchesBrand(r.campaign_name, brand));
-    const matchedHour = (hourData.data || []).filter((r) => matchesBrand(r.campaign_name, brand));
+    const matched = (campaignData.data || []).filter((r) => belongsToBrand(r, brand));
+    const matchedAds = wantCreatives ? (adData.data || []).filter((r) => belongsToBrand(r, brand)) : [];
+    const matchedAgeGender = (ageGenderData.data || []).filter((r) => belongsToBrand(r, brand));
+    const matchedDevice = (deviceData.data || []).filter((r) => belongsToBrand(r, brand));
+    const matchedHour = (hourData.data || []).filter((r) => belongsToBrand(r, brand));
 
     let spend = 0, impressions = 0, clicks = 0, reach = 0, conversions = 0, revenue = 0, engagement = 0;
     const campaigns = matched.map((r) => {
       const s = num(r.spend), i = num(r.impressions), c = num(r.clicks);
-      const conv = sumActions(r.actions, CONVERSION_ACTION_TYPES);
-      const rev = sumActions(r.action_values, REVENUE_ACTION_TYPES);
+      const conv = countConversions(r.actions);
+      const rev = firstAction(r.action_values, PURCHASE_TYPES);
       const eng = sumActions(r.actions, ENGAGEMENT_ACTION_TYPES);
       spend += s; impressions += i; clicks += c; reach += num(r.reach); conversions += conv; revenue += rev; engagement += eng;
       return {
@@ -156,7 +187,7 @@ module.exports = async (req, res) => {
       const adsWithMetrics = matchedAds.map((r) => ({
         id: r.ad_id, name: r.ad_name, ctr: num(r.ctr), clicks: num(r.clicks), impressions: num(r.impressions),
         reach: num(r.reach), engagement: sumActions(r.actions, ENGAGEMENT_ACTION_TYPES),
-        conversions: sumActions(r.actions, CONVERSION_ACTION_TYPES),
+        conversions: countConversions(r.actions),
       })).filter((a) => a.impressions >= 100);
 
       // Busca a peça (imagem/vídeo) dos candidatos primeiro — precisa disso pra poder agrupar
@@ -205,12 +236,12 @@ module.exports = async (req, res) => {
         });
         if (allHashes.size) {
           const hashList = Array.from(allHashes);
-          const adImagesData = await fetchMeta(
-            'act_' + adAccount + '/adimages',
+          const imageResults = await Promise.all(accounts.map((id) => fetchMeta(
+            'act_' + id + '/adimages',
             'hashes=' + encodeURIComponent(JSON.stringify(hashList)) + '&fields=hash,url'
-          ).catch(() => ({ data: [] }));
+          ).catch(() => ({ data: [] }))));
           const urlByHash = {};
-          (adImagesData.data || []).forEach((img) => { urlByHash[img.hash] = img.url; });
+          imageResults.flatMap((r) => r.data || []).forEach((img) => { urlByHash[img.hash] = img.url; });
           Object.keys(hashByAdId).forEach((adId) => { thumbById[adId] = urlByHash[hashByAdId[adId]] || null; });
         }
         const videoAdIds = Object.keys(videoCreativeByAdId);
@@ -261,17 +292,19 @@ module.exports = async (req, res) => {
     let timeline = { labels: [], values: [] };
     if (matched.length) {
       const filtering = encodeURIComponent(JSON.stringify([{ field: 'campaign.id', operator: 'IN', value: matched.map((r) => r.campaign_id) }]));
-      const dailyData = await fetchMeta('act_' + adAccount + '/insights', 'level=account&fields=spend,impressions,clicks&time_increment=1&filtering=' + filtering + '&' + tParam + '&limit=500');
-      const dailyRows = (dailyData.data || []).slice().sort((a, b) => a.date_start.localeCompare(b.date_start));
+      const dailyData = await fetchAccounts(accounts, 'level=account&fields=spend,impressions,clicks&time_increment=1&filtering=' + filtering + '&' + tParam + '&limit=500');
+      const spendByDate = {};
+      dailyData.data.forEach((r) => { spendByDate[r.date_start] = (spendByDate[r.date_start] || 0) + num(r.spend); });
+      const dates = Object.keys(spendByDate).sort();
       timeline = {
-        labels: dailyRows.map((r) => r.date_start.slice(8, 10) + '/' + r.date_start.slice(5, 7)),
-        values: dailyRows.map((r) => num(r.spend)),
+        labels: dates.map((d) => d.slice(8, 10) + '/' + d.slice(5, 7)),
+        values: dates.map((d) => spendByDate[d]),
       };
     }
 
     res.status(200).json({
       brand: brand,
-      adAccountId: adAccount,
+      adAccountId: accounts.join(','),
       days: days,
       range: (dateFrom && dateTo) ? { startDate: dateFrom, endDate: dateTo } : null,
       kpis: { spend, impressions, clicks, ctr, cpc, conversions, cpa, revenue, roas, reach, engagement },
@@ -283,7 +316,7 @@ module.exports = async (req, res) => {
       device: device,
       hourly: hourly,
       notes: {
-        segmentacao: 'Conta de anúncio compartilhada entre marcas — filtro por nome de campanha (padrões: ' + JSON.stringify(BRAND_PATTERNS[brand]) + '), não por conta separada.',
+        segmentacao: 'Conta de anúncio compartilhada entre marcas — filtro por nome de campanha (padrões: ' + JSON.stringify(BRAND_PATTERNS[brand]) + ')' + (brand === 'armazem' ? ' mais todas as campanhas de objetivo Vendas (e-commerce)' : '') + ', não por conta separada.',
         conversoesReceita: 'Conversões/Receita somam action_types de conversão conhecidos (purchase, lead, complete_registration) quando presentes nas campanhas encontradas. Nas campanhas de tráfego/engajamento testadas nenhuma tinha esses eventos configurados — ficam 0 até a conta ter um pixel de conversão ativo nelas.',
       },
     });
