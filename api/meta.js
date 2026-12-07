@@ -17,12 +17,16 @@ const BRAND_EXCLUDE_PATTERNS = {
   tiojoao: ['armazem'],
 };
 
-// Armazém é o e-commerce da Josapar: além das campanhas com o nome dele, entram todas as campanhas
-// de objetivo Vendas das contas (mesmo as que anunciam produto de outra marca).
+// Armazém é o e-commerce da Josapar: além das campanhas com o nome dele, entram as campanhas de
+// objetivo Vendas que não citam nenhuma outra marca. Campanha de outra marca NUNCA entra no Armazém.
 const SALES_OBJECTIVES = ['OUTCOME_SALES', 'CONVERSIONS', 'PRODUCT_CATALOG_SALES'];
+function namesOtherBrand(campaignName, brand) {
+  const norm = normalize(campaignName);
+  return Object.keys(BRAND_PATTERNS).some((other) => other !== brand && BRAND_PATTERNS[other].some((p) => norm.indexOf(p) !== -1));
+}
 function belongsToBrand(row, brand) {
-  if (brand === 'armazem' && SALES_OBJECTIVES.indexOf(row.objective) !== -1) return true;
-  return matchesBrand(row.campaign_name, brand);
+  if (matchesBrand(row.campaign_name, brand)) return true;
+  return brand === 'armazem' && SALES_OBJECTIVES.indexOf(row.objective) !== -1 && !namesOtherBrand(row.campaign_name, brand);
 }
 
 // o Meta devolve a MESMA compra/lead em vários action_types (agregado + pixel + onsite) — somar todos
@@ -316,7 +320,7 @@ module.exports = async (req, res) => {
       device: device,
       hourly: hourly,
       notes: {
-        segmentacao: 'Conta de anúncio compartilhada entre marcas — filtro por nome de campanha (padrões: ' + JSON.stringify(BRAND_PATTERNS[brand]) + ')' + (brand === 'armazem' ? ' mais todas as campanhas de objetivo Vendas (e-commerce)' : '') + ', não por conta separada.',
+        segmentacao: 'Conta de anúncio compartilhada entre marcas — filtro por nome de campanha (padrões: ' + JSON.stringify(BRAND_PATTERNS[brand]) + ')' + (brand === 'armazem' ? ' mais campanhas de objetivo Vendas sem nome de outra marca (e-commerce)' : '') + ', não por conta separada.',
         conversoesReceita: 'Conversões/Receita somam action_types de conversão conhecidos (purchase, lead, complete_registration) quando presentes nas campanhas encontradas. Nas campanhas de tráfego/engajamento testadas nenhuma tinha esses eventos configurados — ficam 0 até a conta ter um pixel de conversão ativo nelas.',
       },
     });
