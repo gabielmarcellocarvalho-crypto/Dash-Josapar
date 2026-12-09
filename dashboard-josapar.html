@@ -616,8 +616,31 @@ function navSectionIds(b){
   ids.push('criativos');
   if(b.hasRegional) ids.push('regional');
   if(b.ecommerce) ids.push('ecommerce');
-  if(b.hasCampaigns) ids.push('sazonais');
+  // aba Sazonais fica oculta; só aparece quando a marca tem campanha de Dia do Arroz no período
+  if(b.hasCampaigns && hasArrozCampaign(b.id)) ids.push('sazonais');
   return ids;
+}
+// presença de campanha "Dia do Arroz" por marca+período (Meta + Google), checada em segundo plano
+var ARROZ_PRESENCE = {}, ARROZ_PENDING = {};
+function arrozKey(brandId){ return brandId+'|'+rangeQueryString(STATE.period); }
+function hasArrozCampaign(brandId){ return ARROZ_PRESENCE[arrozKey(brandId)]===true; }
+function ensureArrozCheck(){
+  var brandId = STATE.brand, key = arrozKey(brandId), b = BRANDS[brandId];
+  if(!b || !b.hasCampaigns || ARROZ_PRESENCE.hasOwnProperty(key) || ARROZ_PENDING[key]) return;
+  ARROZ_PENDING[key] = true;
+  var qs = rangeQueryString(STATE.period);
+  Promise.all([
+    META_ENABLED_BRANDS[brandId] ? fetch('/api/meta?brand='+brandId+'&'+qs).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }) : Promise.resolve(null),
+    GOOGLE_ENABLED_BRANDS[brandId] ? fetch('/api/googleads?brand='+brandId+'&'+qs).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }) : Promise.resolve(null),
+  ]).then(function(results){
+    delete ARROZ_PENDING[key];
+    if(!results[0] && !results[1]) return; // falha de rede: não guarda, tenta de novo na próxima troca
+    var names = [].concat((results[0] && results[0].campaigns) || [], (results[1] && results[1].campaigns) || []);
+    ARROZ_PRESENCE[key] = names.some(function(c){ return inferSeasonFromName(c.name)==='Dia do Arroz'; });
+    if(arrozKey(STATE.brand)!==key) return; // usuário já trocou de marca/período
+    if(!ARROZ_PRESENCE[key] && STATE.section==='sazonais'){ switchSection('midia'); }
+    renderNav(BRANDS[STATE.brand]);
+  });
 }
 function renderNav(b){
   var defs = {
@@ -736,6 +759,7 @@ function renderSection(){
   else if(STATE.section==='ecommerce') el.innerHTML = sectionEcommerce(b);
 
   lucide.createIcons();
+  ensureArrozCheck();
   requestAnimationFrame(function(){
     mountCharts(b);
     if(STATE.section==='regional'){ mountMap(b); loadRealCitiesIfAvailable(b.id, STATE.period); }
@@ -929,14 +953,9 @@ function loadRealCampaignsIfAvailable(brandId, days){
 // "Natal" e "Lançamento" foram removidos: os únicos matches reais eram falsos positivos
 // (um vídeo institucional com "sem-natal" no título, e uma campanha de lançamento de produto —
 // nenhum dos dois é uma campanha sazonal de verdade, só bateu a substring por coincidência).
+// A aba Sazonais agora só trata o Dia do Arroz (as demais datas sazonais ficam fora dela).
 var SEASON_PATTERNS = [
-  ['Copa do Mundo', ['copadomundo']],
-  ['Dia das Mães', ['diadasmaes','diasdasmaes']],
-  ['Dia das Crianças', ['diadascriancas']],
-  ['Dia dos Pais', ['diadospais']],
-  ['Black Friday', ['blackfriday']],
-  ['Páscoa', ['pascoa']],
-  ['Promoção/Desconto', ['promocao','promo','desconto']],
+  ['Dia do Arroz', ['diadoarroz','diamundialdoarroz','diaarroz']],
 ];
 function inferSeasonFromName(name){
   var norm = (name||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'');
@@ -954,11 +973,11 @@ function sazonalRowHtml(s, i){
     '<td>'+fmtPct(s.ctr,2)+'</td><td>'+fmtMoneyPrecise(s.cpm)+'</td><td>'+fmtNum(s.conversions)+'</td></tr>';
 }
 function sectionSazonais(b){
-  return '<div class="section-heading"><div><h2>Campanhas sazonais</h2><p>Detecção automática por palavra-chave no nome da campanha — Copa do Mundo, Black Friday, Natal, Dia das Mães etc.</p></div></div>'+
+  return '<div class="section-heading"><div><h2>Campanhas sazonais</h2><p>Campanhas de Dia do Arroz, detectadas pelo nome da campanha.</p></div></div>'+
   '<div class="panel"><div class="table-wrap is-loading" id="sazonais-table-wrap"><table id="sazonais-table"><thead><tr>'+
     '<th>#</th><th>Época/Evento</th><th>Investimento</th><th>Impressões</th><th>Cliques</th><th>CTR</th><th>CPM</th><th>Conversões</th>'+
   '</tr></thead><tbody id="sazonais-tbody"></tbody></table></div>'+
-  '<p id="sazonais-empty-note" style="display:none;color:var(--text-tertiary);text-align:center;padding:24px;font-size:12px;">Nenhuma campanha sazonal detectada da marca no período (procuramos nomes como Copa do Mundo, Black Friday, Natal, Dia das Mães...).</p>'+
+  '<p id="sazonais-empty-note" style="display:none;color:var(--text-tertiary);text-align:center;padding:24px;font-size:12px;">Nenhuma campanha de Dia do Arroz da marca no período.</p>'+
   '</div>';
 }
 function loadRealSazonaisIfAvailable(brandId, days){

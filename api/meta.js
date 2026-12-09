@@ -65,6 +65,37 @@ function sumActions(actions, types) {
   return actions.reduce((total, a) => (types.indexOf(a.action_type) !== -1 ? total + num(a.value) : total), 0);
 }
 
+// ---- datas sazonais: criativo de campanha de época só aparece enquanto a época está ativa ----
+// Ex.: criativo de "Dia dos Pais" não pode aparecer em dezembro. "Dia do Arroz" nunca é filtrado.
+// Janelas em MM-DD (inclui a antecedência da campanha); year fixa um evento de ano único (Copa).
+const SEASONS = [
+  { name: 'Dia das Mães', re: /dia-?s?-?das?-?m[aã]es/, from: '04-15', to: '05-15' },
+  { name: 'Dia dos Namorados', re: /dia-?dos-?namorados/, from: '05-25', to: '06-13' },
+  { name: 'Dia dos Pais', re: /dia-?dos-?pais/, from: '07-20', to: '08-15' },
+  { name: 'Dia das Crianças', re: /dia-?das-?crian[cç]as/, from: '09-25', to: '10-12' },
+  { name: 'Black Friday', re: /black-?friday/, from: '11-01', to: '12-05' },
+  { name: 'Natal', re: /(^|[^a-z])natal([^a-z]|$)/, notRe: /sem[^a-z]*natal/, from: '11-20', to: '12-31' },
+  { name: 'Páscoa', re: /p[aá]scoa/, from: '02-20', to: '04-26' },
+  { name: 'Copa do Mundo', re: /copa-?do-?mundo/, from: '05-15', to: '07-20', year: 2026 },
+];
+function seasonOf(text) {
+  const t = (text || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[_\s]+/g, '-');
+  return SEASONS.find((x) => x.re.test(t) && !(x.notRe && x.notRe.test(t))) || null;
+}
+function saoPauloDay(d) { return new Date(d.getTime() - 3 * 3600000).toISOString().slice(0, 10); }
+// período consultado: datas escolhidas explicitamente, ou "hoje" (presets de dias)
+function seasonActive(season, today, dateFrom, dateTo) {
+  const years = new Set([today.slice(0, 4)]);
+  if (dateFrom && dateTo) { years.add(dateFrom.slice(0, 4)); years.add(dateTo.slice(0, 4)); }
+  for (const y of years) {
+    if (season.year && String(season.year) !== y) continue;
+    const start = y + '-' + season.from, end = y + '-' + season.to;
+    if (dateFrom && dateTo) { if (dateFrom <= end && dateTo >= start) return true; }
+    else if (today >= start && today <= end) return true;
+  }
+  return false;
+}
+
 function timeParam(days, dateFrom, dateTo) {
   if (dateFrom && dateTo) return 'time_range=' + encodeURIComponent(JSON.stringify({ since: dateFrom, until: dateTo }));
   const preset = days <= 7 ? 'last_7d' : days <= 30 ? 'last_30d' : 'last_90d';
@@ -130,7 +161,14 @@ module.exports = async (req, res) => {
       fetchAccounts(accounts, 'level=campaign&fields=campaign_name,objective,clicks,impressions&breakdowns=hourly_stats_aggregated_by_advertiser_time_zone&' + tParam + '&limit=500').catch(() => ({ data: [] })),
     ]);
     const matched = (campaignData.data || []).filter((r) => belongsToBrand(r, brand));
-    const matchedAds = wantCreatives ? (adData.data || []).filter((r) => belongsToBrand(r, brand)) : [];
+    const today = saoPauloDay(new Date());
+    // criativos de campanha sazonal fora da época somem do ranking (a campanha continua nos KPIs)
+    const matchedAds = wantCreatives
+      ? (adData.data || []).filter((r) => belongsToBrand(r, brand)).filter((r) => {
+          const season = seasonOf(r.campaign_name) || seasonOf(r.ad_name);
+          return !season || seasonActive(season, today, dateFrom, dateTo);
+        })
+      : [];
     const matchedAgeGender = (ageGenderData.data || []).filter((r) => belongsToBrand(r, brand));
     const matchedDevice = (deviceData.data || []).filter((r) => belongsToBrand(r, brand));
     const matchedHour = (hourData.data || []).filter((r) => belongsToBrand(r, brand));
