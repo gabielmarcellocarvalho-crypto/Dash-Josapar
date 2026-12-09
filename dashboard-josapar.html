@@ -609,11 +609,13 @@ function switchBrand(id){
   renderSection();
 }
 
+// Seções ocultas temporariamente em todas as marcas. Para reativar, troque true por false.
+var HIDDEN_SECTIONS = { criativos:true, social:true };
 function navSectionIds(b){
   var ids = ['midia'];
   if(b.hasCampaigns) ids.push('campanhas');
-  if(b.hasSocial) ids.push('social');
-  ids.push('criativos');
+  if(b.hasSocial && !HIDDEN_SECTIONS.social) ids.push('social');
+  if(!HIDDEN_SECTIONS.criativos) ids.push('criativos');
   if(b.hasRegional) ids.push('regional');
   if(b.ecommerce) ids.push('ecommerce');
   // aba Sazonais fica oculta; só aparece quando a marca tem campanha de Dia do Arroz no período
