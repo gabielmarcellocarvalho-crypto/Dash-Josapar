@@ -190,13 +190,30 @@
     padding:14px; box-shadow:0 12px 28px var(--shadow-color-strong); gap:10px; flex-direction:column; min-width:230px;
   }
   .custom-range-pop.open{ display:flex; }
-  .custom-range-pop label{ font-size:10.5px; font-weight:600; color:var(--text-tertiary); text-transform:uppercase; letter-spacing:.4px; display:block; margin-bottom:4px; }
-  .custom-range-pop input[type="date"]{
-    width:100%; background:var(--bg); border:1px solid var(--border); border-radius:7px; color:var(--text-primary);
-    font-size:12px; padding:7px 8px; font-family:inherit;
-  }
-  .custom-range-pop-row{ display:flex; gap:8px; }
-  .custom-range-pop-row > div{ flex:1; }
+  .custom-range-pop{ min-width:0; }
+  .rc-summary{ font-size:11.5px; font-weight:600; color:var(--text-secondary); }
+  .rc-summary b{ color:var(--text-primary); font-weight:700; }
+  .rc-months{ display:flex; gap:20px; }
+  .rc-month{ width:224px; }
+  .rc-head{ display:flex; align-items:center; justify-content:space-between; height:28px; margin-bottom:4px; }
+  .rc-title{ font-size:12.5px; font-weight:700; text-transform:capitalize; color:var(--text-primary); }
+  .rc-nav{ width:26px; height:26px; border:1px solid var(--border); background:transparent; color:var(--text-secondary); border-radius:7px; cursor:pointer; font-size:14px; line-height:1; font-family:inherit; }
+  .rc-nav:hover:not(:disabled){ background:var(--overlay-2); color:var(--text-primary); }
+  .rc-nav:disabled{ opacity:.3; cursor:default; }
+  .rc-nav-spacer{ width:26px; }
+  .rc-grid{ display:grid; grid-template-columns:repeat(7,1fr); }
+  .rc-dow{ font-size:10px; font-weight:600; color:var(--text-tertiary); text-align:center; padding:4px 0; text-transform:uppercase; }
+  .rc-day{ height:30px; border:none; background:transparent; color:var(--text-primary); font-size:12px; cursor:pointer; border-radius:6px; font-family:inherit; }
+  .rc-day:hover:not(:disabled):not(.edge){ background:var(--overlay-2); }
+  .rc-day:disabled{ opacity:.28; cursor:default; }
+  .rc-day.today{ box-shadow:inset 0 0 0 1px var(--border-strong); }
+  .rc-day.in{ background:var(--accent-soft); border-radius:0; }
+  .rc-day.edge{ background:var(--accent-text); color:#0D0D0D; font-weight:700; }
+  .rc-day.edge.start{ border-radius:6px 0 0 6px; }
+  .rc-day.edge.end{ border-radius:0 6px 6px 0; }
+  .rc-day.edge.start.end{ border-radius:6px; }
+  .rc-day.empty{ visibility:hidden; }
+  @media (max-width:640px){ .rc-months{ flex-direction:column; gap:10px; } .rc-month.rc-second{ display:none; } }
   .custom-range-apply{
     margin-top:2px; background:var(--accent-text); color:#0D0D0D; border:none; border-radius:7px;
     padding:7px 10px; font-size:11.5px; font-weight:700; cursor:pointer;
@@ -445,11 +462,9 @@
         <span class="filter-group-label">Período</span>
         <div class="pillrow" id="period-pills"></div>
         <div class="custom-range-pop" id="custom-range-pop">
-          <div class="custom-range-pop-row">
-            <div><label>De</label><input type="date" id="custom-date-from"></div>
-            <div><label>Até</label><input type="date" id="custom-date-to"></div>
-          </div>
-          <span class="custom-range-error" id="custom-range-error">A data final precisa ser maior que a inicial e não pode ser no futuro.</span>
+          <div class="rc-summary" id="rc-summary">Selecione a data inicial e a final</div>
+          <div class="rc-months" id="rc-months"></div>
+          <span class="custom-range-error" id="custom-range-error">Escolha as datas — a final não pode ser no futuro.</span>
           <button class="custom-range-apply" onclick="applyCustomRange()">Aplicar</button>
         </div>
       </div>
@@ -694,26 +709,77 @@ function renderFilterPills(){
 }
 function fmtDateShort(iso){ return iso.slice(8,10)+'/'+iso.slice(5,7); }
 function setPeriod(days){ STATE.period = days; STATE.dateFrom = null; STATE.dateTo = null; closeCustomRangePanel(); renderFilterPills(); renderSection(); }
+function closeCustomRangePanel(){ var pop = document.getElementById('custom-range-pop'); if(pop) pop.classList.remove('open'); }
+
+/* ---------- Calendário de período personalizado (intervalo, 2 meses, pt-BR) ---------- */
+var RC = { from:null, to:null, y:0, m:0 }; // y/m = mês exibido à esquerda
+var RC_MONTHS = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+var RC_DOW = ['dom','seg','ter','qua','qui','sex','sáb'];
+function rcPad(n){ return (n<10?'0':'')+n; }
+function rcIso(y,m,d){ return y+'-'+rcPad(m+1)+'-'+rcPad(d); }
+function rcTodayIso(){ var t = new Date(); return rcIso(t.getFullYear(), t.getMonth(), t.getDate()); } // data local, não UTC
+function fmtDateBr(iso){ return iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4); }
 function toggleCustomRangePanel(){
   var pop = document.getElementById('custom-range-pop');
   var opening = !pop.classList.contains('open');
   pop.classList.toggle('open', opening);
-  if(opening){
-    var fromEl = document.getElementById('custom-date-from'), toEl = document.getElementById('custom-date-to');
-    var todayIso = new Date().toISOString().slice(0,10);
-    fromEl.max = todayIso; toEl.max = todayIso;
-    if(STATE.dateFrom) fromEl.value = STATE.dateFrom;
-    if(STATE.dateTo) toEl.value = STATE.dateTo;
-    document.getElementById('custom-range-error').style.display = 'none';
-  }
+  if(!opening) return;
+  RC.from = STATE.dateFrom; RC.to = STATE.dateTo;
+  var ref = (RC.to || rcTodayIso()); // mostra o mês final da seleção (ou o atual) à direita
+  var y = +ref.slice(0,4), m = +ref.slice(5,7)-1;
+  if(m===0){ y--; m = 11; } else { m--; }
+  RC.y = y; RC.m = m;
+  document.getElementById('custom-range-error').style.display = 'none';
+  renderRangeCalendar();
 }
-function closeCustomRangePanel(){ var pop = document.getElementById('custom-range-pop'); if(pop) pop.classList.remove('open'); }
+function rcMonthHtml(y, m, isFirst, canNext){
+  var todayIso = rcTodayIso();
+  var first = new Date(y, m, 1), days = new Date(y, m+1, 0).getDate();
+  var html = '<div class="rc-month'+(isFirst?'':' rc-second')+'"><div class="rc-head">'+
+    (isFirst ? '<button class="rc-nav" onclick="rcNav(-1)" aria-label="Mês anterior">‹</button>' : '<span class="rc-nav-spacer"></span>')+
+    '<span class="rc-title">'+RC_MONTHS[m]+' '+y+'</span>'+
+    (isFirst ? '<span class="rc-nav-spacer"></span>' : '<button class="rc-nav" onclick="rcNav(1)" aria-label="Próximo mês"'+(canNext?'':' disabled')+'>›</button>')+
+    '</div><div class="rc-grid">';
+  RC_DOW.forEach(function(d){ html += '<div class="rc-dow">'+d+'</div>'; });
+  for(var i=0;i<first.getDay();i++) html += '<button class="rc-day empty" disabled tabindex="-1"></button>';
+  for(var d=1; d<=days; d++){
+    var iso = rcIso(y,m,d);
+    var cls = 'rc-day';
+    var lo = RC.from, hi = RC.to || RC.from;
+    if(lo && iso>=lo && iso<=hi) cls += (iso===lo || iso===hi) ? ' edge' : ' in';
+    if(lo && iso===lo) cls += ' start';
+    if(hi && iso===hi) cls += ' end';
+    if(iso===todayIso) cls += ' today';
+    html += '<button class="'+cls+'"'+(iso>todayIso?' disabled':'')+' onclick="rcPick(\''+iso+'\')">'+d+'</button>';
+  }
+  return html+'</div></div>';
+}
+function renderRangeCalendar(){
+  var y2 = RC.m===11 ? RC.y+1 : RC.y, m2 = RC.m===11 ? 0 : RC.m+1;
+  var t = new Date();
+  var canNext = (y2 < t.getFullYear()) || (y2===t.getFullYear() && m2 < t.getMonth()); // não avança além do mês atual
+  document.getElementById('rc-months').innerHTML = rcMonthHtml(RC.y, RC.m, true, canNext) + rcMonthHtml(y2, m2, false, canNext);
+  var sum = document.getElementById('rc-summary');
+  sum.innerHTML = RC.from
+    ? ('<b>'+fmtDateBr(RC.from)+'</b> até <b>'+fmtDateBr(RC.to || RC.from)+'</b>'+(RC.to ? '' : ' · escolha a data final (ou aplique para 1 dia)'))
+    : 'Selecione a data inicial e a final';
+}
+function rcNav(delta){
+  var d = new Date(RC.y, RC.m + delta, 1);
+  RC.y = d.getFullYear(); RC.m = d.getMonth();
+  renderRangeCalendar();
+}
+function rcPick(iso){
+  if(!RC.from || RC.to){ RC.from = iso; RC.to = null; }          // começa uma nova seleção
+  else if(iso < RC.from){ RC.from = iso; }                         // clicou antes do início: vira o novo início
+  else { RC.to = iso; }                                            // fecha o intervalo
+  document.getElementById('custom-range-error').style.display = 'none';
+  renderRangeCalendar();
+}
 function applyCustomRange(){
-  var from = document.getElementById('custom-date-from').value;
-  var to = document.getElementById('custom-date-to').value;
+  var from = RC.from, to = RC.to || RC.from;
   var errEl = document.getElementById('custom-range-error');
-  var todayIso = new Date().toISOString().slice(0,10);
-  if(!from || !to || from > to || to > todayIso){ errEl.style.display = 'block'; return; }
+  if(!from || !to || from > to || to > rcTodayIso()){ errEl.style.display = 'block'; return; }
   STATE.dateFrom = from; STATE.dateTo = to;
   STATE.period = Math.max(1, Math.round((new Date(to) - new Date(from)) / 86400000) + 1);
   closeCustomRangePanel();
@@ -725,6 +791,7 @@ document.addEventListener('click', function(e){
   var group = document.getElementById('period-filter-group');
   if(!pop || !pop.classList.contains('open')) return;
   if(group && group.contains(e.target)) return; // clique dentro do grupo (botões ou painel) — não fecha
+  if(!document.body.contains(e.target)) return;  // elemento já trocado pelo re-render do calendário (clique num dia) — não é clique fora
   closeCustomRangePanel();
 });
 function setPlatform(p){ STATE.platform = p; renderFilterPills(); renderSection(); }
