@@ -73,7 +73,7 @@ const SEASONS = [
   { name: 'Dia dos Namorados', re: /dia-?dos-?namorados/, from: '05-25', to: '06-13' },
   { name: 'Dia dos Pais', re: /dia-?dos-?pais/, from: '07-20', to: '08-15' },
   { name: 'Dia das Crianças', re: /dia-?das-?crian[cç]as/, from: '09-25', to: '10-12' },
-  { name: 'Black Friday', re: /black-?friday/, from: '11-01', to: '12-05' },
+  { name: 'Black Friday', re: /black-?(friday|nutri)/, from: '11-01', to: '12-05' },
   { name: 'Natal', re: /(^|[^a-z])natal([^a-z]|$)/, notRe: /sem[^a-z]*natal/, from: '11-20', to: '12-31' },
   { name: 'Páscoa', re: /p[aá]scoa/, from: '02-20', to: '04-26' },
   { name: 'Copa do Mundo', re: /copa-?do-?mundo/, from: '05-15', to: '07-20', year: 2026 },
